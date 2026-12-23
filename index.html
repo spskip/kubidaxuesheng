@@ -355,6 +355,57 @@
       max-height: 520px;
     }
 
+    .chart-fallback {
+      display: grid;
+      gap: 16px;
+      padding: 18px 4px 8px;
+    }
+
+    .chart-fallback-note {
+      margin: 0 0 2px;
+      color: #97a8c4;
+      font-size: 12px;
+    }
+
+    .chart-fallback-row {
+      display: grid;
+      grid-template-columns: minmax(0, 250px) minmax(80px, 1fr) 76px;
+      align-items: center;
+      gap: 16px;
+      min-height: 27px;
+    }
+
+    .chart-fallback-label {
+      overflow: hidden;
+      color: #c4cfe2;
+      font-size: 13px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chart-fallback-track {
+      overflow: hidden;
+      height: 13px;
+      border: 1px solid rgba(176, 202, 244, .08);
+      border-radius: 999px;
+      background: rgba(8, 15, 27, .7);
+    }
+
+    .chart-fallback-bar {
+      height: 100%;
+      min-width: 2px;
+      border-radius: inherit;
+      box-shadow: 0 0 17px currentColor;
+      transition: width .45s ease;
+    }
+
+    .chart-fallback-value {
+      color: #e4efff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
     .chart-status {
       display: grid;
       min-height: 280px;
@@ -606,6 +657,10 @@
       .visual-heading { flex-direction: column; gap: 13px; }
       .chart-wrap { min-height: 320px; margin-inline: -4px; }
       .chart-wrap canvas { max-height: 560px; }
+      .chart-fallback { gap: 18px; padding-top: 20px; }
+      .chart-fallback-row { grid-template-columns: minmax(0, 1fr) 64px; gap: 6px 12px; }
+      .chart-fallback-track { grid-column: 1; grid-row: 2; }
+      .chart-fallback-value { grid-column: 2; grid-row: 1 / span 2; }
       .source-disclosure { border-radius: 16px; }
       .source-disclosure > summary { min-height: 60px; padding-inline: 16px; }
       .source-body { padding-inline: 9px; }
@@ -704,6 +759,7 @@
         <div class="chart-wrap" id="chartWrap" aria-live="polite">
           <div class="chart-status" id="chartStatus" data-state="loading">正在加载数据与图表…</div>
           <canvas id="dataChart" hidden role="img"></canvas>
+          <div class="chart-fallback" id="chartFallback" hidden></div>
         </div>
       </section>
 
@@ -762,6 +818,7 @@
       const chartStatus = document.getElementById("chartStatus");
       const chartCanvas = document.getElementById("dataChart");
       const chartWrap = document.getElementById("chartWrap");
+      const chartFallback = document.getElementById("chartFallback");
       const sourceDisclosure = document.getElementById("sourceDisclosure");
       const sourceNote = document.getElementById("sourceNote");
       const tablePanel = document.getElementById("tablePanel");
@@ -853,6 +910,7 @@
         }
         chartStatus.hidden = false;
         chartCanvas.hidden = true;
+        chartFallback.hidden = true;
       }
 
       function parsePayload(text) {
@@ -895,6 +953,53 @@
         return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(value);
       }
 
+      function renderFallbackChart(topRows, source, kind) {
+        if (chartInstance) {
+          chartInstance.destroy();
+          chartInstance = null;
+        }
+        chartStatus.hidden = true;
+        chartCanvas.hidden = true;
+        chartFallback.hidden = false;
+        chartFallback.replaceChildren();
+
+        const note = document.createElement("p");
+        note.className = "chart-fallback-note";
+        note.textContent = "图表组件暂不可连接，已显示本地条形图；将使用原始数据与悬停提示。";
+        chartFallback.append(note);
+
+        const palette = kind === "estimate"
+          ? ["#ffc486", "#ffab91", "#f6ca7d", "#e7a9cd", "#c5a5ff", "#9dbdff", "#7fe0ed", "#78cdbd"]
+          : ["#75e7ff", "#81d8ff", "#8dc8ff", "#a0baff", "#b3a9ff", "#c7a2f6", "#d99de7", "#87dccc"];
+        const maxValue = Math.max(...topRows.map((item) => item.value), 1);
+        topRows.forEach((item, index) => {
+          const row = document.createElement("div");
+          row.className = "chart-fallback-row";
+          row.title = item.label + " · " + source.chartLabel + "：" + formatNumber(item.value);
+
+          const label = document.createElement("span");
+          label.className = "chart-fallback-label";
+          label.textContent = item.label;
+
+          const track = document.createElement("div");
+          track.className = "chart-fallback-track";
+          track.setAttribute("role", "img");
+          track.setAttribute("aria-label", row.title);
+          const bar = document.createElement("div");
+          bar.className = "chart-fallback-bar";
+          bar.style.width = Math.max(2, item.value / maxValue * 100) + "%";
+          bar.style.backgroundColor = palette[index % palette.length];
+          bar.style.color = palette[index % palette.length];
+          track.append(bar);
+
+          const value = document.createElement("span");
+          value.className = "chart-fallback-value";
+          value.textContent = formatNumber(item.value);
+          row.append(label, track, value);
+          chartFallback.append(row);
+        });
+      }
+
       function getTopRows(data, source) {
         const labelIndex = data.columns.indexOf(source.labelColumn);
         const valueIndex = data.columns.indexOf(source.valueColumn);
@@ -922,17 +1027,6 @@
 
       function renderChart(data, kind) {
         const source = sources[kind];
-        if (typeof Chart === "undefined" || typeof ChartDataLabels === "undefined") {
-          setChartStatus("图表组件暂不可用，请检查网络后重试。", "error", "重试绘图", () => {
-            if (typeof Chart !== "undefined" && typeof ChartDataLabels !== "undefined") {
-              renderChart(data, kind);
-            } else {
-              setChartStatus("图表 CDN 仍无法连接，请稍后刷新页面重试。", "error", "重新检查", () => renderChart(data, kind));
-            }
-          });
-          return;
-        }
-
         let topRows;
         try {
           topRows = getTopRows(data, source);
@@ -944,9 +1038,14 @@
           setChartStatus("没有可用于绘图的数值记录。", "empty");
           return;
         }
+        if (typeof Chart === "undefined" || typeof ChartDataLabels === "undefined") {
+          renderFallbackChart(topRows, source, kind);
+          return;
+        }
 
         if (chartInstance) chartInstance.destroy();
         chartStatus.hidden = true;
+        chartFallback.hidden = true;
         chartCanvas.hidden = false;
         chartCanvas.style.height = Math.max(320, topRows.length * 49 + 75) + "px";
         chartCanvas.setAttribute("aria-label", source.title + "按" + source.valueColumn + "排序的前八项柱状图");
@@ -1018,7 +1117,6 @@
               },
               y: {
                 border: { display: false },
-                reverse: true,
                 grid: { display: false },
                 ticks: {
                   color: "#c4cfe2",
